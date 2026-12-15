@@ -1,0 +1,33 @@
+[workspace]
+name = "armagetron-web"
+description = "Armagetron Advanced in the browser, with peer-to-peer multiplayer"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+cmake = ">=3.28"
+ninja = "*"
+python = "3.12.*"
+git = "*"
+ccache = ">=4.14.4,<5"
+
+[tasks]
+# conda-forge's Emscripten lags far behind, so the SDK comes from the
+# official emsdk, pinned here and installed into .emsdk/.
+setup-emsdk = """test -d .emsdk || git clone https://github.com/emscripten-core/emsdk.git .emsdk;
+  cd .emsdk && git fetch --tags -q && git checkout -q 7.0.5 &&
+  ./emsdk install 7.0.5 && ./emsdk activate 7.0.5"""
+configure-client = """bash -c 'source .emsdk/emsdk_env.sh >/dev/null 2>&1 && \
+  emcmake cmake -S . -B build/client -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache'"""
+configure-server = """bash -c 'source .emsdk/emsdk_env.sh >/dev/null 2>&1 && \
+  emcmake cmake -S . -B build/server -G Ninja -DCMAKE_BUILD_TYPE=Release -DDEDICATED=ON \
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache'"""
+build-client = { cmd = "bash -c 'source .emsdk/emsdk_env.sh >/dev/null 2>&1 && ninja -C build/client'", depends-on = ["configure-client"] }
+build-server = { cmd = "bash -c 'source .emsdk/emsdk_env.sh >/dev/null 2>&1 && ninja -C build/server'", depends-on = ["configure-server"] }
+build = { depends-on = ["build-client", "build-server"] }
+# Assembles the whole site in build/site (a checkout of gh-pages) and serves
+# it locally; publish-site commits and pushes it to GitHub Pages.
+stage = "python3 web/stage.py"
+serve = { cmd = "python3 web/serve.py 8090 build/site", depends-on = ["stage"] }
+publish-site = { cmd = "bash web/publish_site.sh", depends-on = ["stage"] }

@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Armagetron Advanced</title>
+<link rel="icon" href="icon.png">
+<style>
+  :root { --line: #27d3f5; --gold: #f2ab1c; --blue: #4f7bf7; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #000; color: #e8edf2; font: 16px/1.45 system-ui, sans-serif; overflow: hidden; }
+  #canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  body.idle #canvas { cursor: none; }
+
+  /* The game's own title picture, with the menu where it says "press any key". */
+  #menu { position: fixed; inset: 0; z-index: 3; overflow: auto; background: #000; display: grid; place-items: center; }
+  #title { position: relative; width: min(100vw, 133.34vh); aspect-ratio: 4 / 3; background: url(title.jpg) center / 100% 100%; }
+  #panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 20px 20px; text-align: center;
+           background: linear-gradient(#0000, #000c 22%, #000 70%); }
+  .choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+  button { font: 600 17px/1.2 system-ui, sans-serif; color: #fff; background: #050a10; border: 2px solid var(--line); padding: 12px 26px; border-radius: 2px; cursor: pointer; }
+  button:hover, button:focus-visible { background: #0b3a47; outline: none; }
+  button.gold { border-color: var(--gold); } button.gold:hover, button.gold:focus-visible { background: #4a3404; }
+  button.blue { border-color: var(--blue); } button.blue:hover, button.blue:focus-visible { background: #14235a; }
+  #links { margin-top: 14px; font-size: 14px; color: #9fb0bd; } #links a { color: #cfe3ee; }
+  #hostform { display: inline-grid; grid-template-columns: auto minmax(190px, 1fr); gap: 8px 16px; align-items: center; text-align: left; margin: 0 0 16px; }
+  select { font: inherit; width: 100%; color: #fff; background: #050a10; border: 1px solid #4a6170; border-radius: 2px; padding: 6px 8px; }
+  select:focus-visible { outline: 2px solid var(--line); }
+  #modehelp { grid-column: 1 / -1; margin: 0; max-width: 26em; min-height: 2.9em; font-size: 14px; color: #b9c8d3; }
+  progress { display: block; width: min(420px, 80%); height: 6px; margin: 0 auto 10px; appearance: none; border: 0; background: #ffffff22; }
+  progress::-webkit-progress-bar { background: #ffffff22; } progress::-webkit-progress-value { background: var(--line); } progress::-moz-progress-bar { background: var(--line); }
+  #status { margin: 0; } #error { margin: 10px 0 0; color: #ff9d8f; white-space: pre-wrap; } #error:empty { display: none; }
+  @media (max-aspect-ratio: 1/1) { #title { display: flex; flex-direction: column; height: 100%; width: 100%; aspect-ratio: auto; background-size: 100% auto; background-position: top; background-repeat: no-repeat; }
+    #panel { position: static; margin-top: 64vw; padding-top: 8vw; flex: 1; background: linear-gradient(#0000, #000 6vw); } }
+
+  /* Over the game */
+  #focus { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; background: #0007; cursor: pointer; }
+  #focus b { font-size: 24px; padding: 12px 28px; background: #000b; border: 2px solid var(--line); border-radius: 2px; }
+  #bar { position: fixed; top: 12px; right: 12px; z-index: 4; display: flex; gap: 8px; transition: opacity .3s; }
+  body.idle #bar { opacity: 0; pointer-events: none; }
+  #bar button { font-size: 14px; padding: 7px 12px; border-width: 1px; background: #000c; }
+  #console { position: fixed; right: 12px; top: 56px; width: min(560px, calc(100vw - 24px)); z-index: 4; background: #000e; border: 1px solid #4a6170; }
+  #console pre { margin: 0; padding: 8px 10px; height: 36vh; overflow: auto; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; color: #b9c8d3; }
+  #console input { width: 100%; color: #fff; background: #050a10; border: 0; border-top: 1px solid #4a6170; padding: 9px 10px; font: 13px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+<div id="menu"><div id="title"><div id="panel">
+  <div id="home">
+    <div class="choices"><button id="play">Play</button><button id="hostbtn" class="gold">Host a match</button></div>
+    <div id="links"><a href="https://davelearn.github.io/netfest/">More games at Netfest</a> &middot; <a href="SOURCE.md">Source and licences</a></div>
+  </div>
+  <div id="hosting" hidden>
+    <form id="hostform" onsubmit="return false">
+      <label for="mode">Game</label><select id="mode"></select>
+      <p id="modehelp"></p>
+      <label for="fill">Computer players</label><select id="fill"><option value="0">None</option><option value="2">Fill up to 2 cycles</option><option value="4" selected>Fill up to 4 cycles</option><option value="6">Fill up to 6 cycles</option><option value="8">Fill up to 8 cycles</option></select>
+      <label for="speed">Speed</label><select id="speed"><option value="0" selected>Normal</option><option value="1">Fast</option><option value="2">Very fast</option></select>
+      <label for="size">Arena</label><select id="size"><option value="-3" selected>Small</option><option value="-1">Medium</option><option value="1">Large</option></select>
+    </form>
+    <div class="choices"><button id="start" class="gold">Start match</button><button id="back">Back</button></div>
+  </div>
+  <div id="loading" hidden><progress id="progress" max="1" value="0"></progress><p id="status" role="status"></p></div>
+  <p id="error" role="alert"></p>
+</div></div></div>
+<div id="focus" hidden><b>Click to play</b></div>
+<div id="bar" hidden><button id="invite" hidden>Copy invite link</button><button id="consolebtn" hidden>Server console</button><button id="fullscreen">Fullscreen</button></div>
+<div id="console" hidden><pre></pre><input aria-label="Server command" placeholder="Server command, such as: SPEED_FACTOR 3" autocomplete="off" spellcheck="false"></div>
+<script src="netplay.js"></script>
+<script src="gamedata.js"></script>
+<script>
+'use strict';
+// URL options:
+//   join=<code>&h=<host peer id>   join a hosted match (from the invite link)
+//   play / host     start without the menu    sv=  extra server settings, ; between them
+//   via=torrent     WebRTC signalling over BitTorrent trackers (default Nostr)
+//   lan=1           no STUN: only players on the same network can connect
+const params = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const canvas = $('canvas');
+const BUILD = '@BUILD@';
+
+window.aaLog = [];   // recent output, for debugging
+function log(text) {
+  console.log(text);
+  aaLog.push(text);
+  if (aaLog.length > 5000) aaLog.splice(0, 1000);
+}
+
+// The game renders at the window's size in device pixels, within reason.
+const MAX_PIXELS = 2560 * 1440;
+function canvasSize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let w = canvas.clientWidth * dpr, h = canvas.clientHeight * dpr;
+  const k = Math.min(1, Math.sqrt(MAX_PIXELS / (w * h)));
+  return [Math.round(w * k), Math.round(h * k)];
+}
+
+// ---- Host settings ----------------------------------------------------
+// Each mode is plain server configuration; the files come with the game.
+const MODES = {
+  classic: { name: 'Classic', help: 'Every cycle for itself. The last one riding wins the round.',
+    config: [] },
+  teams: { name: 'Teams', help: 'Two teams. The last team with a cycle still riding wins the round.',
+    config: ['ALLOW_TEAM_NAME_PLAYER 0'], teams: true },
+  fortress: { name: 'Fortress', help: 'Two teams, each with a zone to guard. Take the other team\'s zone to win.',
+    config: ['INCLUDE examples/cvs_test/fortress_complete.cfg'], teams: true, fixedArena: true },
+  sumo: { name: 'Sumo', help: 'Stay inside the shrinking zone and push everyone else out of it.',
+    config: ['INCLUDE examples/cvs_test/sumo_complete.cfg'], fixedArena: true },
+};
+for (const [id, m] of Object.entries(MODES)) $('mode').append(new Option(m.name, id));
+function showMode() {
+  const m = MODES[$('mode').value];
+  $('modehelp').textContent = m.help;
+  $('size').disabled = !!m.fixedArena;
+}
+$('mode').onchange = showMode;
+showMode();
+function serverConfig() {
+  const m = MODES[$('mode').value], fill = Number($('fill').value);
+  // Computer players top up the teams, and make way as people join. Without
+  // teams that means one computer player per team.
+  const rules = {
+    TEAM_BALANCE_WITH_AIS: fill ? 1 : 0, MIN_PLAYERS: 0, SPEED_FACTOR: $('speed').value,
+    ...(m.teams ? { TEAMS_MIN: 2, TEAMS_MAX: 2, TEAM_MAX_PLAYERS: 8, TEAM_MIN_PLAYERS: Math.max(1, fill / 2) }
+      : { TEAMS_MIN: Math.max(1, fill), TEAMS_MAX: 16, TEAM_MAX_PLAYERS: 1, TEAM_MIN_PLAYERS: 1 }),
+    ...(m.fixedArena ? {} : { SIZE_FACTOR: $('size').value }),
+  };
+  return ['SERVER_NAME Netfest match', 'TALK_TO_MASTER 0', 'SERVER_IP ANY', 'SERVER_PORT 4534', 'MAX_CLIENTS 16',
+    'MAX_OUT_RATE 64', 'MAX_IN_RATE 64',   // direct connections: no need to ration
+    ...m.config,
+    // The server uses the SP_ set while only one person is connected.
+    ...Object.entries(rules).flatMap(([k, v]) => [`${k} ${v}`, `SP_${k} ${v}`]),
+    ...(params.get('sv') || '').split(';')].join('\n') + '\n';
+}
+
+// ---- Running the game -------------------------------------------------
+function status(text, part) {
+  $('status').textContent = text;
+  if (part !== undefined) $('progress').value = part;
+}
+async function download(url, onPart) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  const reader = res.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    if (total) onPart(Math.min(1, got / total));
+  }
+  return new Blob(chunks).arrayBuffer();
+}
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Could not load ' + src));
+    document.head.appendChild(s);
+  });
+}
+const netOptions = {
+  appId: 'armagetron-web', via: params.get('via'), lan: params.get('lan') === '1', log,
+  // Tell the server at once, or their cycle stays until it times out.
+  onLeave: (addr) => aaServer.postMessage({ type: 'command', text: 'WEB_DROP ' + addr }),
+};
+
+// role: 'solo', 'host' or 'guest'
+async function run(role) {
+  $('home').hidden = $('hosting').hidden = true;
+  $('loading').hidden = false;
+  $('error').textContent = '';
+  const v = `?v=${BUILD}`;
+  const channel = role === 'guest' ? netplay.connect(params.get('join'), params.get('h'), netOptions) : null;
+  status('Loading the game…', 0);
+  const [data] = await Promise.all([download('gamedata.bin' + v, (p) => ($('progress').value = p * 0.5)), loadScript('armagetron.js' + v)]);
+  const Module = await createArmagetron({
+    canvas, print: log, printErr: log,
+    thisProgram: '/usr/local/bin/armagetronad',   // where the engine expects to be installed
+    locateFile: (p) => p + v,
+    // The suggested player name on first use; players can change it.
+    preRun: [(M) => { M.ENV.USER = 'Rider ' + (100 + Math.floor(Math.random() * 900)); }],
+    aaCanvasSize: canvasSize,
+    aaQuit: () => FSsync(Module).then(() => { leaving = true; location.href = location.pathname; }),
+  });
+  status('Loading the game…', 0.9);
+  installGameData(Module.FS, data);
+  // Name, colours, keys and high scores are kept in this browser.
+  Module.FS.mkdirTree('/armagetron-user');
+  try {
+    Module.FS.mount(Module.IDBFS, { autoPersist: true }, '/armagetron-user');
+    await new Promise((ok, bad) => Module.FS.syncfs(true, (e) => (e ? bad(e) : ok())));
+  } catch (e) { log('Settings will not be kept: ' + e); }
+
+  if (role === 'host') {
+    status('Starting the server…', 0.95);
+    await startServer(Module, data);
+    Module.aaJoin = netplay.SERVER_ADDR;
+  } else if (role === 'guest') {
+    status('Connecting to the host… The host needs to keep their game open.', 1);
+    const ch = await channel;
+    ch.addEventListener('close', () => log('[net] connection to the host closed'));
+    window.aaNet = netplay.guestLink(Module, ch);
+    Module.aaJoin = netplay.SERVER_ADDR;
+  }
+  window.aa = Module;
+  $('menu').hidden = true;
+  $('bar').hidden = false;
+  canvas.focus();
+  updateFocus();
+  wakePointer();
+  Module.callMain(['-fullscreen']);
+}
+function FSsync(Module) { return new Promise((ok) => Module.FS.syncfs(false, ok)); }
+
+function startServer(Module, data) {
+  const worker = new Worker(`server-worker.js?v=${BUILD}`);
+  window.aaServer = worker;
+  window.aaRouter = new netplay.HostRouter(worker, Module);
+  setupConsole(worker);
+  netplay.host(aaRouter, netOptions).then((invite) => {
+    const link = new URL(location.pathname, location.href);
+    for (const [k, val] of Object.entries(invite)) link.searchParams.set(k, val);
+    for (const k of ['via', 'lan']) if (params.get(k)) link.searchParams.set(k, params.get(k));
+    window.aaInviteLink = link.toString();
+    log('[net] invite link: ' + aaInviteLink);
+    const btn = $('invite');
+    btn.hidden = false;
+    btn.onclick = async () => {
+      try { await navigator.clipboard.writeText(aaInviteLink); btn.textContent = 'Copied'; }
+      catch (e) { prompt('Invite link:', aaInviteLink); }
+      setTimeout(() => (btn.textContent = 'Copy invite link'), 1500);
+      canvas.focus();
+    };
+    wakePointer();
+  }).catch((e) => log('[net] ' + e));
+  return new Promise((resolve, reject) => {
+    worker.addEventListener('message', ({ data: m }) => {
+      if (m.type === 'log') log('[server] ' + m.text);
+      // Ready once it is listening; joining earlier just costs a retry.
+      if (m.type === 'log' && /Bound socket/.test(m.text)) resolve();
+      if (m.type === 'error') { log('[server] ERROR ' + m.text); reject(new Error('The server stopped: ' + m.text)); }
+    });
+    worker.onerror = (e) => reject(new Error('The server could not start: ' + e.message));
+    worker.postMessage({ type: 'start', build: BUILD, data, config: serverConfig() });
+  });
+}
+
+// The host's server console.
+function setupConsole(worker) {
+  const box = $('console'), out = box.querySelector('pre'), input = box.querySelector('input');
+  const lines = [];
+  const show = (text) => {
+    lines.push(text);
+    if (lines.length > 300) lines.shift();
+    if (!box.hidden) { out.textContent = lines.join('\n'); out.scrollTop = out.scrollHeight; }
+  };
+  worker.addEventListener('message', (e) => { if (e.data.type === 'log') show(e.data.text.replace(/0x[0-9a-f]{6}|0xRESETT/gi, '')); });
+  $('consolebtn').hidden = false;
+  $('consolebtn').onclick = () => {
+    box.hidden = !box.hidden;
+    if (box.hidden) canvas.focus();
+    else { out.textContent = lines.join('\n'); out.scrollTop = out.scrollHeight; input.focus(); }
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { box.hidden = true; canvas.focus(); }
+    if (e.key !== 'Enter' || !input.value.trim()) return;
+    show('> ' + input.value.trim());
+    worker.postMessage({ type: 'command', text: input.value.trim() });
+    input.value = '';
+  });
+}
+
+// ---- Focus, pointer, fullscreen ---------------------------------------
+// Keys only go to the game while its canvas has the focus.
+function updateFocus() { $('focus').hidden = !window.aa || document.activeElement === canvas && document.hasFocus() || !$('console').hidden; }
+for (const t of ['focus', 'blur']) { canvas.addEventListener(t, () => setTimeout(updateFocus, 0)); window.addEventListener(t, () => setTimeout(updateFocus, 0)); }
+$('focus').onclick = () => { canvas.focus(); updateFocus(); };
+// The mouse isn't used to play, so it and the buttons fade until it moves.
+let idleTimer = 0;
+function wakePointer() {
+  document.body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (window.aa && $('focus').hidden && $('console').hidden) document.body.classList.add('idle'); }, 4000);
+}
+addEventListener('mousemove', wakePointer);
+$('fullscreen').onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      // Where the browser allows it, Esc opens the game's menu in fullscreen
+      // too, and holding Esc leaves fullscreen.
+      if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => {});
+    }
+  } catch (e) { console.warn(e); }
+  canvas.focus();
+};
+let leaving = false;
+addEventListener('beforeunload', (e) => { if (window.aaServer && window.aaRouter.peers.size && !leaving) e.preventDefault(); });
+
+// ---- Menu -------------------------------------------------------------
+const fail = (e) => {
+  console.error(e);
+  $('menu').hidden = false;
+  $('loading').hidden = true;
+  $('home').hidden = false;
+  $('error').textContent = 'Could not start: ' + (e.message || e);
+};
+$('play').onclick = () => run('solo').catch(fail);
+$('hostbtn').onclick = () => { $('home').hidden = true; $('hosting').hidden = false; $('mode').focus(); };
+$('back').onclick = () => { $('hosting').hidden = true; $('home').hidden = false; $('hostbtn').focus(); };
+$('start').onclick = () => run('host').catch(fail);
+if (params.has('join') && params.has('h')) {
+  // A click is needed before the browser allows sound, so offer a button.
+  $('play').textContent = 'Join the match';
+  $('play').onclick = () => run('guest').catch(fail);
+  $('hostbtn').hidden = true;
+} else if (params.has('play')) run('solo').catch(fail);
+else if (params.has('host')) run('host').catch(fail);
+$('play').focus();
+</script>
+</body>
+</html>
