@@ -36,7 +36,8 @@
     #panel { position: static; margin-top: 64vw; padding-top: 8vw; flex: 1; background: linear-gradient(#0000, #000 6vw); } }
 
   /* Over the game */
-  #focus { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; background: #0007; cursor: pointer; }
+  #focus { position: fixed; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; background: #0007; cursor: pointer; }
+  #focus span { padding: 4px 10px; background: #000b; font-size: 15px; }
   #focus b { font-size: 24px; padding: 12px 28px; background: #000b; border: 2px solid var(--line); border-radius: 2px; }
   #bar { position: fixed; top: 12px; right: 12px; z-index: 4; display: flex; gap: 8px; transition: opacity .3s; }
   body.idle #bar { opacity: 0; pointer-events: none; }
@@ -66,7 +67,7 @@
   <div id="loading" hidden><progress id="progress" max="1" value="0"></progress><p id="status" role="status"></p></div>
   <p id="error" role="alert"></p>
 </div></div></div>
-<div id="focus" hidden><b>Click to play</b></div>
+<div id="focus" hidden><b>Click to play</b><span>Esc lets go of the game. Shift+Backspace opens the game menu.</span></div>
 <div id="bar" hidden><button id="invite" hidden>Copy invite link</button><button id="consolebtn" hidden>Server console</button><button id="fullscreen">Fullscreen</button></div>
 <div id="console" hidden><pre></pre><input aria-label="Server command" placeholder="Server command, such as: SPEED_FACTOR 3" autocomplete="off" spellcheck="false"></div>
 <script src="netplay.js"></script>
@@ -218,6 +219,16 @@ async function run(role) {
 }
 function FSsync(Module) { return new Promise((ok) => Module.FS.syncfs(false, ok)); }
 
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not allowed: try the old way */ }
+  const t = Object.assign(document.createElement('textarea'), { value: text });
+  document.body.append(t);
+  t.select();
+  const ok = document.execCommand('copy');
+  t.remove();
+  return ok;
+}
+
 function startServer(Module, data) {
   const worker = new Worker(`server-worker.js?v=${BUILD}`);
   window.aaServer = worker;
@@ -232,10 +243,9 @@ function startServer(Module, data) {
     const btn = $('invite');
     btn.hidden = false;
     btn.onclick = async () => {
-      try { await navigator.clipboard.writeText(aaInviteLink); btn.textContent = 'Copied'; }
-      catch (e) { prompt('Invite link:', aaInviteLink); }
+      if (await copyText(aaInviteLink)) btn.textContent = 'Copied';
+      else prompt('Invite link:', aaInviteLink);
       setTimeout(() => (btn.textContent = 'Copy invite link'), 1500);
-      canvas.focus();
     };
     wakePointer();
   }).catch((e) => log('[net] ' + e));
@@ -278,7 +288,10 @@ function setupConsole(worker) {
 
 // ---- Focus, pointer, fullscreen ---------------------------------------
 // Keys only go to the game while its canvas has the focus.
-function updateFocus() { $('focus').hidden = !window.aa || document.activeElement === canvas && document.hasFocus() || !$('console').hidden; }
+function updateFocus() {
+  $('focus').hidden = !window.aa || document.activeElement === canvas && document.hasFocus() || !$('console').hidden;
+  wakePointer();   // the buttons stay while the overlay is up
+}
 for (const t of ['focus', 'blur']) { canvas.addEventListener(t, () => setTimeout(updateFocus, 0)); window.addEventListener(t, () => setTimeout(updateFocus, 0)); }
 $('focus').onclick = () => { canvas.focus(); updateFocus(); };
 // The mouse isn't used to play, so it and the buttons fade until it moves.
@@ -294,13 +307,15 @@ $('fullscreen').onclick = async () => {
     if (document.fullscreenElement) await document.exitFullscreen();
     else {
       await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-      // Where the browser allows it, Esc opens the game's menu in fullscreen
-      // too, and holding Esc leaves fullscreen.
+      // Where the browser allows it, Esc works in fullscreen as it does in a
+      // window, and holding it leaves fullscreen.
       if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => {});
     }
   } catch (e) { console.warn(e); }
   canvas.focus();
 };
+// Elsewhere Esc leaves fullscreen without the game seeing it: let go then too.
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && window.aa && !window.aa._aa_in_menu()) canvas.blur(); });
 let leaving = false;
 addEventListener('beforeunload', (e) => { if (window.aaServer && window.aaRouter.peers.size && !leaving) e.preventDefault(); });
 

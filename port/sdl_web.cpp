@@ -209,7 +209,7 @@ SDL_Surface * IMG_Load( const char * file )
 // Listeners push [type, a, b, c, d] onto Module.aaEvents.
 //   2 key down / 3 key up: SDL key number, unicode, modifiers
 //   4 motion: x, y, dx, dy    5/6 button down/up: button, x, y
-//   1 window focus: gained
+//   1 keyboard focus: gained
 EM_JS( void, js_listen, (), {
     const canvas = Module.canvas, q = Module.aaEvents = [];
     const named = {
@@ -249,6 +249,13 @@ EM_JS( void, js_listen, (), {
         if ( e.metaKey || ( e.ctrlKey && !e.altKey ) || e.code === 'F5' || e.code === 'F11' || e.code === 'F12' ) return;
         e.preventDefault();
         if ( e.repeat || e.isComposing ) return;
+        // While riding, Esc lets go of the game (the page then shows its
+        // buttons) and Shift+Backspace opens the game's menu. In menus and
+        // chat both keys do what the game does with them.
+        if ( !Module._aa_in_menu() ) {
+            if ( e.code === 'Escape' ) { canvas.blur(); return; }
+            if ( e.code === 'Backspace' && e.shiftKey ) { q.push( [2, 27, 27, 0, 0], [3, 27, 0, 0, 0] ); return; }
+        }
         const s = sym( e );
         down.set( e.code || e.key, s );
         q.push( [2, s, unicode( e, s ), mods( e ), 0] );
@@ -260,7 +267,10 @@ EM_JS( void, js_listen, (), {
         down.delete( id );
     } );
     const release = () => { for ( const s of down.values() ) q.push( [3, s, 0, 0, 0] ); down.clear(); };
-    canvas.addEventListener( 'blur', release );
+    // The game counts as left whenever it doesn't have the keyboard: single
+    // player pauses, and in a match the player shows as away.
+    canvas.addEventListener( 'blur', () => { release(); q.push( [1, 0, 0, 0, 0] ); } );
+    canvas.addEventListener( 'focus', () => q.push( [1, 1, 0, 0, 0] ) );
     const at = ( e ) => {
         const r = canvas.getBoundingClientRect();
         return [Math.max( 0, ( e.clientX - r.left ) * canvas.width / r.width ) | 0, Math.max( 0, ( e.clientY - r.top ) * canvas.height / r.height ) | 0];
@@ -274,8 +284,6 @@ EM_JS( void, js_listen, (), {
         const b = e.deltaY < 0 ? 4 : 5;
         q.push( [5, b, ...at( e ), 0], [6, b, ...at( e ), 0] );
     }, { passive: false } );
-    window.addEventListener( 'focus', () => q.push( [1, 1, 0, 0, 0] ) );
-    window.addEventListener( 'blur', () => { release(); q.push( [1, 0, 0, 0, 0] ); } );
 } );
 
 EM_JS( int, js_next_event, ( int * out ), {
