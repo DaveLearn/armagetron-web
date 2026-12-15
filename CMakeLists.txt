@@ -7,6 +7,8 @@ if(NOT EMSCRIPTEN)
   message(FATAL_ERROR "Configure with emcmake (see pixi.toml)")
 endif()
 set(CMAKE_CXX_STANDARD 17)
+# Error messages quote source paths; keep them relative to this repo.
+add_compile_options("-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=")
 set(SRC ${CMAKE_SOURCE_DIR}/engine/src)
 
 # libxml2 reads the arena maps. Only the parser and reader are needed.
