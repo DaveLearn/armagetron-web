@@ -74,7 +74,7 @@ def main():
     with open(os.path.join(OUT, "gamedata.bin"), "wb") as f:
         f.write(struct.pack("<I", len(index)) + index + b"".join(b for _, b in files))
 
-    for f in ("netplay.js", "gamedata.js", "server-worker.js"):
+    for f in ("netplay.js", "p2p.js", "gamedata.js", "server-worker.js"):
         shutil.copy(os.path.join(WEB, f), OUT)
     shutil.copytree(os.path.join(WEB, "vendor"), os.path.join(OUT, "vendor"))
     shutil.copytree(os.path.join(ROOT, "licenses"), os.path.join(OUT, "licenses"))

@@ -67,73 +67,59 @@ const netplay = (() => {
     return net;
   }
 
-  // ---- Invite links. Trystero passes the WebRTC connection details over
-  // public Nostr relays or BitTorrent trackers, encrypted with the room
-  // code. Each guest then gets a data channel to the host that behaves like
-  // UDP (unordered, no retransmits) for game packets.
-  const GAME_CHANNEL_ID = 1000;   // negotiated id; Trystero's own channel is auto-numbered
+  // ---- Invite links. Each guest gets a data channel to the host that
+  // behaves like UDP (unordered, no retransmits) for game packets.
+  const GAME_CHANNEL_ID = 1000;   // negotiated id
 
-  function newRoomCode() {
-    const abc = '23456789abcdefghjkmnpqrstuvwxyz';
-    const r = crypto.getRandomValues(new Uint8Array(12));
-    return [0, 4, 8].map((i) => Array.from(r.slice(i, i + 4), (b) => abc[b % abc.length]).join('')).join('-');
+  // p2p.js finds the other players and connects to them.
+  const p2p = (opts) => import(`./p2p.js?v=${opts.build}`);
+  const room = ({ appId, via, lan, log }) => ({ app: appId, via, lan, log });
+  // connect() with a retry() that works from the start
+  function finding(opts, code, handlers) {
+    let found = null;
+    const p = p2p(opts).then((m) => (found = m.connect(code, room(opts), { onStatus: opts.onStatus, ...handlers })));
+    p.retry = () => { if (found) found.retry(); };
+    return p;
   }
 
-  // opts: appId, via ('torrent' or the default 'nostr'), lan (no STUN), log
-  async function joinRoom(code, opts) {
-    const trystero = await import('./vendor/trystero-0.27.0.mjs');
-    const config = { appId: opts.appId, password: code };
-    if (opts.lan) config.rtcConfig = { iceServers: [] };
-    const room = trystero[opts.via === 'torrent' ? 'torrent' : 'nostr'].joinRoom(config, code);
-    room.onError((e) => opts.log(`[net] ${e.code || ''} ${e.message || e}`));
-    return room;
-  }
-  function openGameChannel(room, peerId) {
-    const peer = room.getPeers()[peerId];
-    return peer && peer.connection
-      ? peer.connection.createDataChannel('game', { negotiated: true, id: GAME_CHANNEL_ID, ordered: false, maxRetransmits: 0 }) : null;
-  }
+  const openGameChannel = (pc) => pc.createDataChannel('game', { negotiated: true, id: GAME_CHANNEL_ID, ordered: false, maxRetransmits: 0 });
 
   // Host: opens a room and hands each player who arrives to the router.
   // Resolves with the URL parameters a guest needs.
+  // opts: appId, build, via ('nostr' or 'torrent', or else both), lan (no STUN), log
   async function host(router, opts) {
-    const code = newRoomCode();
-    const room = await joinRoom(code, opts);
-    const self = await room.getSelf();
     const addrs = new Map();
-    const leave = (peerId) => {
-      const addr = addrs.get(peerId);
+    const leave = (id) => {
+      const addr = addrs.get(id);
       if (!addr) return;
-      addrs.delete(peerId);
+      addrs.delete(id);
       router.removePeer(addr);
-      opts.log(`[net] player ${peerId.slice(0, 6)} left`);
+      opts.log(`[net] player ${id} left`);
       if (opts.onLeave) opts.onLeave(addr);
     };
-    room.onPeerJoin(({ peerId }) => {
-      const ch = openGameChannel(room, peerId);
-      if (!ch) { opts.log(`[net] no direct connection to ${peerId.slice(0, 6)}`); return; }
-      ch.onopen = () => { addrs.set(peerId, router.addPeer(ch)); opts.log(`[net] player ${peerId.slice(0, 6)} connected as ${addrs.get(peerId)}`); };
-      ch.onclose = () => leave(peerId);   // they closed the page
+    const code = await (await p2p(opts)).host(room(opts), {
+      onLeave: leave,
+      onGuest: (id, pc) => {
+        const ch = openGameChannel(pc);
+        const add = () => { if (!addrs.has(id)) { addrs.set(id, router.addPeer(ch)); opts.log(`[net] player ${id} is ${addrs.get(id)}`); } };
+        if (ch.readyState === 'open') add(); else ch.onopen = add;
+        ch.onclose = () => leave(id);   // they closed the page
+      },
     });
-    room.onPeerLeave(({ peerId }) => leave(peerId));   // or the connection was lost
-    return { join: code, h: self.peerId };
+    return { join: code };
   }
 
-  // Guest: resolves with the open game channel to the host.
-  async function connect(code, hostId, opts) {
-    const room = await joinRoom(code, opts);
-    return new Promise((resolve) => {
-      room.onPeerJoin(({ peerId }) => {
-        if (peerId !== hostId) return;   // other guests: not needed
-        const ch = openGameChannel(room, peerId);
-        if (!ch) { opts.log('[net] could not connect directly to the host'); return; }
-        const pc = room.getPeers()[peerId].connection;
-        ch.onopen = () => { opts.log('[net] connected to host'); resolve(ch); };
-        // Otherwise the host only notices after a timeout.
-        addEventListener('pagehide', () => { ch.close(); pc.close(); });
-      });
-      room.onPeerLeave(({ peerId }) => { if (peerId === hostId) opts.log('[net] host left'); });
-    });
+  // Guest: resolves with the open game channel to the host. Has retry().
+  // opts.onStatus(text) says how the search for the host is going.
+  function connect(code, opts) {
+    const found = finding(opts, code, { setup: (pc) => {
+      const ch = openGameChannel(pc);
+      // Otherwise the host only notices after a timeout.
+      addEventListener('pagehide', () => { ch.close(); pc.close(); });
+      return ch;
+    } });
+    const open = found.then((ch) => new Promise((ok) => { if (ch.readyState === 'open') ok(ch); else ch.onopen = () => ok(ch); }));
+    return Object.assign(open, { retry: found.retry });
   }
 
   return { SERVER_ADDR, HostRouter, guestLink, host, connect };
