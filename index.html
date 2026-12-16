@@ -64,14 +64,14 @@
     </form>
     <div class="choices"><button id="start" class="gold">Start match</button><button id="back">Back</button></div>
   </div>
-  <div id="loading" hidden><progress id="progress" max="1" value="0"></progress><p id="status" role="status"></p></div>
+  <div id="loading" hidden><progress id="progress" max="1" value="0"></progress><p id="status" role="status"></p><button id="again" hidden>Try again</button></div>
   <p id="error" role="alert"></p>
 </div></div></div>
 <div id="focus" hidden><b>Click to play</b><span>Esc lets go of the game. Shift+Backspace opens the game menu.</span></div>
 <div id="bar" hidden><button id="invite" hidden>Copy invite link</button><button id="consolebtn" hidden>Server console</button><button id="fullscreen">Fullscreen</button></div>
 <div id="console" hidden><pre></pre><input aria-label="Server command" placeholder="Server command, such as: SPEED_FACTOR 3" autocomplete="off" spellcheck="false"></div>
-<script src="netplay.js?v=379a0900df65"></script>
-<script src="gamedata.js?v=379a0900df65"></script>
+<script src="netplay.js?v=33a7792a98ef"></script>
+<script src="gamedata.js?v=33a7792a98ef"></script>
 <script>
 'use strict';
 // URL options:
@@ -82,7 +82,7 @@
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
-const BUILD = '379a0900df65';
+const BUILD = '33a7792a98ef';
 
 window.aaLog = [];   // recent output, for debugging
 function log(text) {
@@ -166,10 +166,13 @@ function loadScript(src) {
   });
 }
 const netOptions = {
-  appId: 'armagetron-web', via: params.get('via'), lan: params.get('lan') === '1', log,
+  appId: 'armagetron-web', build: BUILD, via: params.get('via'), lan: params.get('lan') === '1', log,
   // Tell the server at once, or their cycle stays until it times out.
   onLeave: (addr) => aaServer.postMessage({ type: 'command', text: 'WEB_DROP ' + addr }),
 };
+
+// How the search for the host is going, shown once the game has loaded
+let finding = '', showFinding = () => {};
 
 // role: 'solo', 'host' or 'guest'
 async function run(role) {
@@ -177,7 +180,7 @@ async function run(role) {
   $('loading').hidden = false;
   $('error').textContent = '';
   const v = `?v=${BUILD}`;
-  const channel = role === 'guest' ? netplay.connect(params.get('join'), params.get('h'), netOptions) : null;
+  const channel = role === 'guest' ? netplay.connect(params.get('join'), { ...netOptions, onStatus: (text) => { finding = text; showFinding(); } }) : null;
   status('Loading the game…', 0);
   const [data] = await Promise.all([download('gamedata.bin' + v, (p) => ($('progress').value = p * 0.5)), loadScript('armagetron.js' + v)]);
   const Module = await createArmagetron({
@@ -203,8 +206,12 @@ async function run(role) {
     await startServer(Module, data);
     Module.aaJoin = netplay.SERVER_ADDR;
   } else if (role === 'guest') {
-    status('Connecting to the host… The host needs to keep their game open.', 1);
+    showFinding = () => { if (finding) status(finding, 1); $('again').hidden = !finding; };
+    $('again').onclick = () => channel.retry();
+    status('Connecting to the host…', 1);
+    showFinding();
     const ch = await channel;
+    $('again').hidden = true;
     ch.addEventListener('close', () => log('[net] connection to the host closed'));
     window.aaNet = netplay.guestLink(Module, ch);
     Module.aaJoin = netplay.SERVER_ADDR;
@@ -331,7 +338,7 @@ $('play').onclick = () => run('solo').catch(fail);
 $('hostbtn').onclick = () => { $('home').hidden = true; $('hosting').hidden = false; $('mode').focus(); };
 $('back').onclick = () => { $('hosting').hidden = true; $('home').hidden = false; $('hostbtn').focus(); };
 $('start').onclick = () => run('host').catch(fail);
-if (params.has('join') && params.has('h')) {
+if (params.has('join')) {
   // A click is needed before the browser allows sound, so offer a button.
   $('play').textContent = 'Join the match';
   $('play').onclick = () => run('guest').catch(fail);
